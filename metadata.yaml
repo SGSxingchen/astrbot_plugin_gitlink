@@ -2,5 +2,5 @@ name: astrbot_plugin_gitlink
 display_name: gitlink
 description: "链接Git仓库与GitHub账户的工具集，支持Token认证、克隆、浏览、搜索、提交历史等操作"
 author: Xia
-version: 1.1.2
+version: 1.2.0
 repo: "https://github.com/SGSxingchen/astrbot_plugin_gitlink"

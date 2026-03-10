@@ -34,7 +34,7 @@ GITHUB_API = "https://api.github.com"
     "astrbot_plugin_gitlink",
     "Xia",
     "链接Git仓库与GitHub账户的工具集，支持Token认证、克隆、浏览、搜索、提交历史等操作",
-    "1.1.2",
+    "1.2.0",
     "",
 )
 class AstrbotPluginGitlink(Star):
@@ -90,7 +90,9 @@ class AstrbotPluginGitlink(Star):
             "clone", "--depth", "1", auth_url, str(repo_path), timeout=300
         )
         if rc != 0:
-            return f"Clone failed:\n{sanitize_output(stderr.strip(), self.github_token)}"
+            return (
+                f"Clone failed:\n{sanitize_output(stderr.strip(), self.github_token)}"
+            )
         else:
             await run_git("remote", "set-url", "origin", repo_url, cwd=str(repo_path))
             return f"Successfully cloned '{repo_name}' from {repo_url}"
@@ -119,7 +121,9 @@ class AstrbotPluginGitlink(Star):
             "clone", auth_url, str(repo_path), timeout=600
         )
         if rc != 0:
-            return f"Clone failed:\n{sanitize_output(stderr.strip(), self.github_token)}"
+            return (
+                f"Clone failed:\n{sanitize_output(stderr.strip(), self.github_token)}"
+            )
         else:
             await run_git("remote", "set-url", "origin", repo_url, cwd=str(repo_path))
             return f"Successfully cloned '{repo_name}' (full history) from {repo_url}"
@@ -457,6 +461,200 @@ class AstrbotPluginGitlink(Star):
         except Exception as e:
             return f"Error deleting repository: {e}"
 
+    # ─── Git Write Tools ────────────────────────────────────────────
+
+    @filter.llm_tool(name="git_init_repo")
+    async def git_init_repo(
+        self, event: AstrMessageEvent, repo_name: str, default_branch: str = "main"
+    ) -> str:
+        """Initialize a new empty git repository locally. Use this to create a brand new repo before adding files.
+
+        Args:
+            repo_name(string): Name for the new local repository directory.
+            default_branch(string): Default branch name, defaults to 'main'.
+        """
+        repo_path = self._get_repo_path(repo_name)
+        if repo_path.exists():
+            return f"Directory '{repo_name}' already exists. Use a different name or delete it first."
+
+        repo_path.mkdir(parents=True, exist_ok=True)
+        stdout, stderr, rc = await run_git(
+            "init", "-b", default_branch, cwd=str(repo_path)
+        )
+        if rc != 0:
+            return f"Init failed:\n{stderr.strip()}"
+
+        # Configure git user for this repo
+        await run_git(
+            "config", "user.name", self.github_username or "AstrBot", cwd=str(repo_path)
+        )
+        await run_git(
+            "config",
+            "user.email",
+            f"{self.github_username or 'astrbot'}@users.noreply.github.com",
+            cwd=str(repo_path),
+        )
+
+        return f"Initialized empty repository '{repo_name}' with branch '{default_branch}'."
+
+    @filter.llm_tool(name="git_add")
+    async def git_add(
+        self, event: AstrMessageEvent, repo_name: str, paths: str = "."
+    ) -> str:
+        """Stage files for commit in a local repository. Equivalent to 'git add'.
+
+        Args:
+            repo_name(string): Name of the local repository.
+            paths(string): File paths to stage, space-separated. Use '.' to stage all changes.
+        """
+        repo_path = self._get_repo_path(repo_name)
+        if not repo_path.exists():
+            return f"Repository '{repo_name}' not found."
+
+        args = ["add"] + paths.split()
+        stdout, stderr, rc = await run_git(*args, cwd=str(repo_path))
+        if rc != 0:
+            return f"git add failed:\n{stderr.strip()}"
+
+        # Show what was staged
+        status_out, _, _ = await run_git("status", "--short", cwd=str(repo_path))
+        return f"Staged files in '{repo_name}':\n{truncate(status_out.strip(), 2000) if status_out.strip() else '(no changes)'}"
+
+    @filter.llm_tool(name="git_commit")
+    async def git_commit(
+        self, event: AstrMessageEvent, repo_name: str, message: str
+    ) -> str:
+        """Create a commit with staged changes in a local repository.
+
+        Args:
+            repo_name(string): Name of the local repository.
+            message(string): Commit message.
+        """
+        repo_path = self._get_repo_path(repo_name)
+        if not repo_path.exists():
+            return f"Repository '{repo_name}' not found."
+
+        stdout, stderr, rc = await run_git("commit", "-m", message, cwd=str(repo_path))
+        if rc != 0:
+            err = stderr.strip() or stdout.strip()
+            return f"Commit failed:\n{err}"
+
+        # Get the commit hash
+        hash_out, _, _ = await run_git(
+            "rev-parse", "--short", "HEAD", cwd=str(repo_path)
+        )
+        return f"Committed in '{repo_name}': [{hash_out.strip()}] {message}"
+
+    @filter.llm_tool(name="git_add_remote")
+    async def git_add_remote(
+        self,
+        event: AstrMessageEvent,
+        repo_name: str,
+        remote_url: str,
+        remote_name: str = "origin",
+    ) -> str:
+        """Add or update a remote URL for a local repository.
+
+        Args:
+            repo_name(string): Name of the local repository.
+            remote_url(string): The remote repository URL (e.g. https://github.com/user/repo.git).
+            remote_name(string): Remote name, defaults to 'origin'.
+        """
+        repo_path = self._get_repo_path(repo_name)
+        if not repo_path.exists():
+            return f"Repository '{repo_name}' not found."
+
+        # Check if remote already exists
+        stdout, _, rc = await run_git(
+            "remote", "get-url", remote_name, cwd=str(repo_path)
+        )
+        if rc == 0:
+            # Remote exists, update it
+            await run_git(
+                "remote", "set-url", remote_name, remote_url, cwd=str(repo_path)
+            )
+            return f"Updated remote '{remote_name}' to {remote_url} in '{repo_name}'."
+        else:
+            # Add new remote
+            _, stderr, rc = await run_git(
+                "remote", "add", remote_name, remote_url, cwd=str(repo_path)
+            )
+            if rc != 0:
+                return f"Failed to add remote:\n{stderr.strip()}"
+            return f"Added remote '{remote_name}' -> {remote_url} in '{repo_name}'."
+
+    @filter.llm_tool(name="git_push")
+    async def git_push(
+        self,
+        event: AstrMessageEvent,
+        repo_name: str,
+        remote: str = "origin",
+        branch: str = "",
+        force: str = "false",
+    ) -> str:
+        """Push local commits to a remote repository. Uses GitHub token for authentication if configured.
+
+        Args:
+            repo_name(string): Name of the local repository.
+            remote(string): Remote name, defaults to 'origin'.
+            branch(string): Branch to push. If empty, pushes current branch.
+            force(string): Set to 'true' to force push. Defaults to 'false'.
+        """
+        repo_path = self._get_repo_path(repo_name)
+        if not repo_path.exists():
+            return f"Repository '{repo_name}' not found."
+
+        # Get current branch if not specified
+        if not branch:
+            stdout_b, _, _ = await run_git(
+                "branch", "--show-current", cwd=str(repo_path)
+            )
+            branch = stdout_b.strip() or "main"
+
+        # Inject token for auth
+        original_url = None
+        if self.github_token:
+            stdout_url, _, rc = await run_git(
+                "remote", "get-url", remote, cwd=str(repo_path)
+            )
+            if rc == 0:
+                original_url = stdout_url.strip()
+                auth_url = inject_token_to_url(original_url, self.github_token)
+                await run_git("remote", "set-url", remote, auth_url, cwd=str(repo_path))
+
+        args = ["push", "-u", remote, branch]
+        if force.lower() == "true":
+            args.insert(1, "--force")
+
+        stdout, stderr, rc = await run_git(*args, cwd=str(repo_path), timeout=120)
+
+        # Restore original URL (without token)
+        if original_url:
+            await run_git("remote", "set-url", remote, original_url, cwd=str(repo_path))
+
+        if rc != 0:
+            return f"Push failed:\n{sanitize_output(stderr.strip(), self.github_token)}"
+        output = stderr.strip() or stdout.strip() or "Push completed."
+        return f"Push result for '{repo_name}':\n{sanitize_output(output, self.github_token)}"
+
+    @filter.llm_tool(name="git_status")
+    async def git_status(self, event: AstrMessageEvent, repo_name: str) -> str:
+        """Show the working tree status of a local repository (staged, modified, untracked files).
+
+        Args:
+            repo_name(string): Name of the local repository.
+        """
+        repo_path = self._get_repo_path(repo_name)
+        if not repo_path.exists():
+            return f"Repository '{repo_name}' not found."
+
+        stdout, stderr, rc = await run_git("status", "--short", cwd=str(repo_path))
+        if rc != 0:
+            return f"Error: {stderr.strip()}"
+        if not stdout.strip():
+            return f"Working tree of '{repo_name}' is clean."
+        return f"Status of '{repo_name}':\n{truncate(stdout.strip(), 3000)}"
+
     # ─── GitHub API Tools ───────────────────────────────────────────
 
     @filter.llm_tool(name="github_whoami")
@@ -561,3 +759,48 @@ class AstrbotPluginGitlink(Star):
             f"Clone URL: {data.get('clone_url', 'N/A')}",
         ]
         return "\n".join(lines)
+
+    @filter.llm_tool(name="github_create_repo")
+    async def github_create_repo(
+        self,
+        event: AstrMessageEvent,
+        name: str,
+        description: str = "",
+        private: str = "false",
+    ) -> str:
+        """Create a new GitHub repository under the authenticated account.
+
+        Args:
+            name(string): Repository name (e.g. 'my-project').
+            description(string): Optional repository description.
+            private(string): Set to 'true' for private repo, 'false' for public. Defaults to 'false'.
+        """
+        if not self.github_token:
+            return "No GitHub token configured. Please set it in plugin config."
+
+        payload = {
+            "name": name,
+            "description": description,
+            "private": private.lower() == "true",
+            "auto_init": False,
+        }
+
+        async with aiohttp.ClientSession() as session:
+            async with session.post(
+                f"{GITHUB_API}/user/repos",
+                headers=self._get_auth_headers(),
+                json=payload,
+            ) as resp:
+                data = await resp.json()
+                if resp.status == 201:
+                    return (
+                        f"Repository created successfully!\n"
+                        f"Name: {data.get('full_name')}\n"
+                        f"URL: {data.get('html_url')}\n"
+                        f"Clone URL: {data.get('clone_url')}\n"
+                        f"Visibility: {'Private' if data.get('private') else 'Public'}"
+                    )
+                elif resp.status == 422:
+                    return f"Failed to create repository: {data.get('message', 'Unknown error')} - {data.get('errors', [])}"
+                else:
+                    return f"GitHub API error ({resp.status}): {data.get('message', 'Unknown error')}"
