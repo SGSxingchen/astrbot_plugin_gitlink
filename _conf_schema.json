@@ -1,0 +1,14 @@
+{
+  "github_token": {
+    "description": "GitHub Personal Access Token，用于访问私有仓库和提高 API 速率限制",
+    "type": "string",
+    "hint": "在 GitHub Settings -> Developer settings -> Personal access tokens 中生成。留空则仅支持公开仓库。",
+    "default": ""
+  },
+  "github_username": {
+    "description": "GitHub 用户名",
+    "type": "string",
+    "hint": "配合 Token 使用，用于认证和查看账户信息。",
+    "default": ""
+  }
+}
