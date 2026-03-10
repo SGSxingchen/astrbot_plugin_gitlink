@@ -6,7 +6,7 @@ AstrBot 插件：链接 Git 仓库与 GitHub 账户的 LLM 工具集。
 
 为 LLM Agent 提供以下工具：
 
-### Git 本地操作
+### Git 本地操作（读取）
 - `git_clone` / `git_clone_full` — 克隆仓库（浅克隆/完整历史）
 - `git_list_local_repos` — 列出已克隆的仓库
 - `git_browse` — 浏览仓库目录结构
@@ -19,10 +19,19 @@ AstrBot 插件：链接 Git 仓库与 GitHub 账户的 LLM 工具集。
 - `git_checkout` — 切换分支/标签
 - `git_delete_repo` — 删除本地仓库
 
+### Git 本地操作（写入）
+- `git_init_repo` — 初始化新的本地仓库
+- `git_add` — 暂存文件（git add）
+- `git_commit` — 提交更改
+- `git_add_remote` — 添加/更新远程仓库地址
+- `git_push` — 推送到远程仓库
+- `git_status` — 查看工作区状态
+
 ### GitHub API
 - `github_whoami` — 查看当前 GitHub 账户信息
 - `github_list_repos` — 列出仓库
 - `github_repo_info` — 查看仓库详细信息
+- `github_create_repo` — 创建新的 GitHub 仓库
 
 ## 配置
 
